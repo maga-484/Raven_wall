@@ -1,0 +1,1103 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <link rel="icon" href="data:," />
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+    />
+    <title>Escalada en Grafo - Prototipo</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      body {
+        background: #141820;
+        color: #eef2f5;
+        font-family:
+          system-ui,
+          -apple-system,
+          sans-serif;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        height: 100dvh;
+        overflow: hidden;
+        touch-action: manipulation;
+      }
+      canvas {
+        background: #1d2430;
+        box-shadow: 0 0 40px rgba(0, 0, 0, 0.6);
+        max-width: 100vw;
+        max-height: 100dvh;
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="race-selector">
+      <button class="race-btn active" data-race="hombre">Hombre</button>
+      <button class="race-btn" data-race="mujer">Mujer</button>
+      <button class="race-btn" data-race="elfo">Elfo</button>
+      <button class="race-btn" data-race="alien">Alien</button>
+    </div>
+
+    <canvas id="game" width="420" height="720"></canvas>
+
+    <script>
+      const canvas = document.getElementById("game");
+      const ctx = canvas.getContext("2d");
+      const rockTexImg = new Image();
+      let rockPattern = null;
+      rockTexImg.src = "roca.jpg"; // poné el nombre exacto de tu archivo
+      rockTexImg.onload = () => {
+        rockPattern = ctx.createPattern(rockTexImg, "repeat");
+      };
+      const skyImg = new Image();
+      skyImg.src = "nube.jpg";
+
+      // --- CONSTANTES DE FÍSICA Y JUEGO ---
+      const W = canvas.width;
+      const H = canvas.height;
+      const GRAVITY = 1500; // px/s²
+      const MAX_REACH = 215; // Alcance máximo de una arista (salto diagonal)
+      const MIN_STEP_Y = 75; // Separación vertical mínima entre niveles
+      const MAX_STEP_Y = 125; // Separación vertical máxima entre niveles
+      const NODE_RADIUS = 18; // Tamaño visual del agarre
+      const HIT_RADIUS = 38; // Radio de toque generoso para móvil
+      const GRAB_MARGIN = 50; // Margen real de agarre (antes 38)
+      const ROCK_FLOOR = 0.95; // Piso mínimo de duración de roca frágil (antes 1.3)
+
+      // Atributos físicos por raza validados en sim_escalada.py
+      const RACE_STATS = {
+        hombre: { maxReach: 215, durBonus: 0.0, windResist: 0.9 },
+        mujer: { maxReach: 205, durBonus: 0.35, windResist: 0.85 },
+        elfo: { maxReach: 245, durBonus: -0.15, windResist: 0.85 },
+        alien: { maxReach: 225, durBonus: 0.2, windResist: 0.75 },
+      };
+
+      // --- ESTADO GLOBAL ---
+      let nodes = [];
+      let edges = []; // Aristas { fromId, toId }
+      let triangles = [];
+      let crows = [];
+      let wind = 0; // Fuerza real instantánea
+      let windTime = 0; // Reloj continuo para turbulencia orgánica
+      let gustStrength = 0; // Pico de ráfaga temporal
+      let gustTimer = 0;
+      let windParticles = []; // Rayas de aire visibles en pantalla
+      let crowSpawnTimer = 1.8;
+      let nextNodeId = 1;
+      let highestY = 0;
+      let cameraY = 0;
+      let score = 0;
+      let gameOver = false;
+      let lastTime = 0;
+
+      // Entidad jugador (punto físico + referencia al nodo actual)
+      const player = {
+        x: W / 2,
+        y: H - 100,
+        vx: 0,
+        vy: 0,
+        state: "clinging", // "clinging" | "jumping" | "falling"
+        race: "hombre", // "hombre" | "mujer" | "elfo" | "alien"
+        facing: "right", // "left" | "right"
+        currentNode: null,
+        targetNode: null,
+        jumpTimeLeft: 0,
+        angle: 0,
+      };
+
+      // --- INICIALIZACIÓN DEL GRAFO ---
+      const raceButtons = document.querySelectorAll(".race-btn");
+
+      raceButtons.forEach((btn) => {
+        btn.addEventListener("pointerdown", (e) => {
+          e.stopPropagation(); // Evita que el toque dispare un salto en el canvas
+          player.race = btn.dataset.race;
+
+          raceButtons.forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+        });
+      });
+
+      function initGame() {
+        nodes = [];
+        edges = [];
+        triangles = [];
+        crows = [];
+        wind = 0;
+        windParticles = [];
+        windTime = 0;
+        gustStrength = 0;
+        gustTimer = 0;
+        crowSpawnTimer = 1.8;
+        nextNodeId = 1;
+        score = 0;
+        gameOver = false;
+
+        // Nodo raíz seguro en la base
+        const startNode = createNode(W / 2, H - 110, "seguro");
+        highestY = startNode.y;
+        const progresiva = Math.max(0, (H - 110 - startNode.y) / 10); // en metros
+        const z = (Math.random() - 0.5) * Math.min(40, 10 + progresiva * 0.3);
+
+        // Generamos los primeros 20 niveles hacia arriba
+        for (let i = 0; i < 20; i++) {
+          generateNextLayer();
+        }
+
+        player.x = startNode.x;
+        player.y = startNode.y;
+        player.vx = 0;
+        player.vy = 0;
+        player.state = "clinging";
+        player.currentNode = startNode;
+        player.targetNode = null;
+        player.angle = 0;
+        cameraY = startNode.y - H * 0.72;
+      }
+
+      function createNode(x, y, tipo = "fragil") {
+        const progresiva = Math.max(0, (H - 110 - y) / 10); // en metros
+        const rugosidad = Math.min(40, 10 + progresiva * 0.3);
+        const z = (Math.random() - 0.5) * rugosidad; // - = hundido, + = saliente
+
+        const stats = RACE_STATS[player.race] || RACE_STATS.hombre;
+        const duracion =
+          tipo === "seguro"
+            ? Infinity
+            : Math.max(ROCK_FLOOR, 2.8 - score * 0.03) + stats.durBonus;
+        const node = {
+          id: nextNodeId++,
+          x,
+          y,
+          z, // <--- Cota / relieve del nodo en el MDT
+          tipo,
+          duracion,
+          tiempoRestante: duracion,
+          estado: "intacto",
+          nivel: Math.round((H - 110 - y) / 100),
+        };
+        nodes.push(node);
+        return node;
+      }
+
+      // Genera una nueva franja superior y conecta aristas válidas
+      function generateNextLayer() {
+        const prevLayer = nodes.filter((n) => Math.abs(n.y - highestY) < 40);
+        const newY =
+          highestY - (MIN_STEP_Y + Math.random() * (MAX_STEP_Y - MIN_STEP_Y));
+        const count = Math.random() < 0.45 ? 2 : 3;
+        const margin = 55;
+        const newLayer = [];
+
+        // Distribuir en el ancho evitando superposiciones
+        for (let i = 0; i < count; i++) {
+          const slotWidth = (W - margin * 2) / count;
+          const x =
+            margin + slotWidth * i + slotWidth * (0.2 + Math.random() * 0.6);
+          const tipo = Math.random() < 0.25 ? "seguro" : "fragil";
+          newLayer.push(createNode(x, newY + (Math.random() * 24 - 12), tipo));
+        }
+
+        // Ordenar ambas capas de izquierda a derecha para triangular sin cruces
+        const pSorted = [...prevLayer].sort((a, b) => a.x - b.x);
+        const nSorted = [...newLayer].sort((a, b) => a.x - b.x);
+
+        // Triángulos con base abajo (2 de prevLayer -> 1 de newLayer)
+        for (let i = 0; i < pSorted.length - 1; i++) {
+          const a = pSorted[i];
+          const b = pSorted[i + 1];
+          const midX = (a.x + b.x) / 2;
+          const c = nSorted.reduce((best, curr) =>
+            Math.abs(curr.x - midX) < Math.abs(best.x - midX) ? curr : best,
+          );
+          triangles.push({ a, b, c });
+        }
+
+        // Triángulos con base arriba (2 de newLayer -> 1 de prevLayer)
+        for (let i = 0; i < nSorted.length - 1; i++) {
+          const a = nSorted[i];
+          const b = nSorted[i + 1];
+          const midX = (a.x + b.x) / 2;
+          const c = pSorted.reduce((best, curr) =>
+            Math.abs(curr.x - midX) < Math.abs(best.x - midX) ? curr : best,
+          );
+          triangles.push({ a, b, c });
+        }
+        // Conectar aristas (solo si entran en MAX_REACH)
+        for (const a of prevLayer) {
+          let connected = 0;
+          for (const b of newLayer) {
+            const d = Math.hypot(b.x - a.x, b.y - a.y);
+            if (d <= MAX_REACH) {
+              edges.push({ fromId: a.id, toId: b.id });
+              connected++;
+            }
+          }
+          // Garantizar que ningún nodo quede sin salida hacia arriba
+          if (connected === 0 && newLayer.length > 0) {
+            const closest = newLayer.reduce((best, curr) =>
+              Math.hypot(curr.x - a.x, curr.y - a.y) <
+              Math.hypot(best.x - a.x, best.y - a.y)
+                ? curr
+                : best,
+            );
+            edges.push({ fromId: a.id, toId: closest.id });
+          }
+        }
+
+        highestY = newY;
+      }
+
+      // Devuelve los nodos alcanzables desde el nodo dado
+      function getReachableNodes(fromNode) {
+        if (!fromNode) return [];
+        const stats = RACE_STATS[player.race] || RACE_STATS.hombre;
+        return nodes.filter(
+          (n) =>
+            n.id !== fromNode.id &&
+            n.estado !== "caido" &&
+            n.y < fromNode.y && // solo nodos superiores
+            Math.hypot(n.x - fromNode.x, n.y - fromNode.y) <= stats.maxReach,
+        );
+      }
+
+      // --- CÁLCULO DE TIRO PARABÓLICO ---
+      function launchTo(target) {
+        const dist = Math.hypot(target.x - player.x, target.y - player.y);
+        const T = Math.max(0.26, Math.min(0.45, dist / 460)); // Duración proporcional
+
+        // Ecuación exacta: x = x0 + vx*T  |  y = y0 + vy*T + 0.5*g*T^2
+        player.vx = (target.x - player.x) / T;
+        player.vy = (target.y - player.y - 0.5 * GRAVITY * T * T) / T;
+        player.jumpTimeLeft = T;
+        player.targetNode = target;
+        player.state = "jumping";
+        player.facing = target.x < player.x ? "left" : "right";
+
+        // Soltar nodo anterior
+        if (player.currentNode && player.currentNode.tipo === "fragil") {
+          player.currentNode.estado = "caido";
+        }
+        player.currentNode = null;
+      }
+
+      // --- ENTRADA (CLIC / TOQUE) ---
+      function handlePointer(clientX, clientY) {
+        if (gameOver) {
+          initGame();
+          return;
+        }
+        if (player.state !== "clinging") return;
+
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = W / rect.width;
+        const scaleY = H / rect.height;
+        const clickX = (clientX - rect.left) * scaleX;
+        const clickY = (clientY - rect.top) * scaleY + cameraY;
+
+        const reachable = getReachableNodes(player.currentNode);
+        let bestNode = null;
+        let bestDist = HIT_RADIUS;
+
+        for (const n of reachable) {
+          const d = Math.hypot(n.x - clickX, n.y - clickY);
+          if (d < bestDist) {
+            bestDist = d;
+            bestNode = n;
+          }
+        }
+
+        if (bestNode) launchTo(bestNode);
+      }
+
+      canvas.addEventListener("pointerdown", (e) => {
+        handlePointer(e.clientX, e.clientY);
+      });
+
+      // --- ACTUALIZACIÓN (LÓGICA Y FÍSICA) ---
+      function update(dt) {
+        if (gameOver) return;
+
+        // Mantener siempre niveles generados por delante de la cámara
+        while (highestY > cameraY - 400) {
+          generateNextLayer();
+        }
+
+        // Cámara suave siguiendo al jugador
+        const targetCamY = player.y - H * 0.68;
+        if (targetCamY < cameraY) {
+          cameraY += (targetCamY - cameraY) * Math.min(1, dt * 6);
+        }
+
+        // Estado: sujeto a una roca
+        if (player.state === "clinging" && player.currentNode) {
+          const n = player.currentNode;
+          if (n.tipo === "fragil") {
+            n.tiempoRestante -= dt;
+            if (n.tiempoRestante <= 0) {
+              n.estado = "caido";
+              player.currentNode = null;
+              player.state = "falling";
+              player.vx = 0;
+              player.vy = 0;
+            }
+          }
+        }
+
+        // --- VIENTO DINÁMICO (turbulencia continua + ráfagas aleatorias) ---
+        windTime += dt;
+
+        // Onda base suave que sube y baja (como aire de montaña)
+        const baseWind =
+          (Math.sin(windTime * 0.7) * 0.65 + Math.sin(windTime * 1.9) * 0.35) *
+          Math.min(200, 45 + score * 3);
+
+        // Ráfagas súbitas aleatorias
+        gustTimer -= dt;
+        if (gustTimer <= 0) {
+          if (Math.random() < 0.35) {
+            // Dispara una ráfaga en la dirección actual o al azar
+            const dir = Math.random() < 0.5 ? -1 : 1;
+            gustStrength = dir * (120 + Math.min(180, score * 2.5));
+            gustTimer = 0.8 + Math.random() * 1.1;
+          } else {
+            gustStrength = 0;
+            gustTimer = 1.2 + Math.random() * 2.0;
+          }
+        }
+        // La ráfaga se mezcla suave con la turbulencia base
+        wind += (baseWind + gustStrength - wind) * Math.min(1, dt * 3.2);
+
+        // Partículas visuales de viento (se generan según la intensidad)
+        if (
+          Math.abs(wind) > 25 &&
+          Math.random() < Math.min(0.85, Math.abs(wind) / 220)
+        ) {
+          windParticles.push({
+            x: wind > 0 ? -40 : W + 40,
+            y: cameraY + Math.random() * H,
+            len: 36 + Math.random() * 44, // más largas para que se note la curva
+            speed: wind * (1.8 + Math.random() * 0.9),
+            phase: Math.random() * Math.PI * 2,
+            amp: 3 + Math.random() * 5, // amplitud de la onda
+            freq: 0.08 + Math.random() * 0.05, // qué tan cerrada es la ondulación
+            alpha: 0.16 + Math.random() * 0.28,
+          });
+        }
+        for (const p of windParticles) {
+          p.x += p.speed * dt;
+          p.phase += dt * (4 + Math.abs(wind) * 0.04); // la onda "respira" al viajar
+        }
+        windParticles = windParticles.filter(
+          (p) => p.x > -100 && p.x < W + 100,
+        );
+        // --- SPAWN Y COMPORTAMIENTO DE CUERVOS (patrulla -> aviso -> picada) ---
+        crowSpawnTimer -= dt;
+        if (crowSpawnTimer <= 0) {
+          crowSpawnTimer = Math.max(1.4, 3.2 - score * 0.02);
+          const fromLeft = Math.random() < 0.5;
+          const ySpawn = cameraY + H * (0.12 + Math.random() * 0.28);
+          crows.push({
+            x: fromLeft ? -30 : W + 30,
+            y: ySpawn,
+            vx: (fromLeft ? 1 : -1) * (95 + Math.min(90, score * 1.2)),
+            vy: 0,
+            wingPhase: Math.random() * Math.PI * 2,
+            radius: 15,
+            mode: "patrol", // "patrol" | "alert" | "dive"
+            alertTimer: 0,
+            diveChance: 0.45, // 45% de probabilidad de lanzarse al verte
+            checkedPlayer: false, // para evaluar la probabilidad una sola vez al acercarse
+            targetX: 0,
+            targetY: 0,
+          });
+        }
+
+        for (const c of crows) {
+          c.wingPhase += dt * (c.mode === "dive" ? 22 : 13);
+
+          if (c.mode === "patrol") {
+            c.x += c.vx * dt;
+
+            // Detectar si está horizontalmente cerca y por encima del protagonista
+            const dx = Math.abs(c.x - player.x);
+            if (!c.checkedPlayer && dx < 140 && c.y < player.y - 40) {
+              c.checkedPlayer = true;
+              if (Math.random() < c.diveChance) {
+                c.mode = "alert";
+                c.alertTimer = 0.35; // Pequeño aviso antes de bajar (legible para el jugador)
+                c.targetX = player.x;
+                c.targetY = player.y;
+              }
+            }
+          } else if (c.mode === "alert") {
+            // Se frena un instante en el aire fijando al prota
+            c.alertTimer -= dt;
+            if (c.alertTimer <= 0) {
+              c.mode = "dive";
+              const dx = c.targetX - c.x;
+              const dy = c.targetY - c.y;
+              const dist = Math.hypot(dx, dy) || 1;
+              const diveSpeed = 310 + Math.min(120, score * 2);
+              c.vx = (dx / dist) * diveSpeed;
+              c.vy = (dy / dist) * diveSpeed;
+            }
+          } else if (c.mode === "dive") {
+            // Baja en picada como un halcón
+            c.x += c.vx * dt;
+            c.y += c.vy * dt;
+          }
+
+          // Colisión: en picada te golpea incluso si estás agarrado; en patrulla, solo en el aire
+          const hitDist = Math.hypot(c.x - player.x, c.y - player.y);
+          const canHit = c.mode === "dive" || player.state === "jumping";
+          if (canHit && hitDist < c.radius + 10) {
+            player.state = "falling";
+            player.currentNode = null;
+            player.targetNode = null;
+            player.vx = c.vx * 0.45;
+            player.vy = -100;
+          }
+        }
+
+        // Estado: salto parabólico hacia un nodo
+        if (player.state === "jumping") {
+          const stats = RACE_STATS[player.race] || RACE_STATS.hombre;
+          const effectiveWind = wind * stats.windResist;
+
+          player.vy += GRAVITY * dt;
+          player.x += (player.vx + effectiveWind) * dt;
+          player.y += player.vy * dt;
+          player.jumpTimeLeft -= dt;
+          player.angle = Math.atan2(player.vy, player.vx + effectiveWind);
+
+          if (player.jumpTimeLeft <= 0 && player.targetNode) {
+            const t = player.targetNode;
+            const distError = Math.hypot(player.x - t.x, player.y - t.y);
+
+            if (distError <= GRAB_MARGIN) {
+              player.x = t.x;
+              player.y = t.y;
+              player.vx = 0;
+              player.vy = 0;
+              player.currentNode = t;
+              player.targetNode = null;
+              player.state = "clinging";
+              player.angle = 0;
+              t.estado = "sujetado";
+
+              const hScore = Math.max(0, Math.round((H - 110 - t.y) / 10));
+              if (hScore > score) score = hScore;
+            } else {
+              player.targetNode = null;
+              player.state = "falling";
+            }
+          }
+        }
+
+        // Estado: caída libre
+        if (player.state === "falling") {
+          player.vy += GRAVITY * dt;
+          player.y += player.vy * dt;
+          if (player.y > cameraY + H + 80) {
+            gameOver = true;
+          }
+        }
+
+        // Limpieza de nodos muy por debajo de la cámara
+        nodes = nodes.filter((n) => n.y < cameraY + H + 200);
+        const aliveIds = new Set(nodes.map((n) => n.id));
+        edges = edges.filter(
+          (e) => aliveIds.has(e.fromId) && aliveIds.has(e.toId),
+        );
+        triangles = triangles.filter(
+          (t) =>
+            aliveIds.has(t.a.id) &&
+            aliveIds.has(t.b.id) &&
+            aliveIds.has(t.c.id),
+        );
+      } // <--- ACA se cierra correctamente update(dt)
+
+      // --- RENDER (VISTA SOBRE EL GRAFO) ---
+      function draw() {
+        ctx.clearRect(0, 0, W, H);
+
+        // Fondo de cielo con parallax vertical suave
+        if (skyImg.complete && skyImg.naturalWidth > 0) {
+          // Ajustamos la imagen para cubrir el ancho y alto del canvas (tipo "cover")
+          const scale = Math.max(
+            W / skyImg.naturalWidth,
+            H / skyImg.naturalHeight,
+          );
+          const drawW = skyImg.naturalWidth * scale;
+          const drawH = skyImg.naturalHeight * scale;
+          const drawX = (W - drawW) / 2;
+
+          // Parallax lento al subir (se repite suavemente sin dejar huecos)
+          const parallaxY = (((-cameraY * 0.12) % drawH) + drawH) % drawH;
+          ctx.drawImage(skyImg, drawX, parallaxY - drawH, drawW, drawH);
+          ctx.drawImage(skyImg, drawX, parallaxY, drawW, drawH);
+
+          // Velo oscuro muy sutil para que sigan destacando las líneas de viento y los cuervos
+          ctx.fillStyle = "rgba(10, 18, 30, 0.22)";
+          ctx.fillRect(0, 0, W, H);
+        }
+
+        ctx.save();
+        ctx.translate(0, -cameraY);
+
+        const reachable =
+          player.state === "clinging"
+            ? getReachableNodes(player.currentNode)
+            : [];
+        const reachableIds = new Set(reachable.map((n) => n.id));
+
+        //-antes de dibujar las aristas y los nodos, se pinta cada triángulo
+        //  calculando una sombra simple según su z promedio
+
+        // 0. Dibujar facetas del MDT (TIN) con textura de roca + sombreado por z
+        for (const t of triangles) {
+          const avgZ = (t.a.z + t.b.z + t.c.z) / 3;
+
+          ctx.beginPath();
+          ctx.moveTo(t.a.x, t.a.y);
+          ctx.lineTo(t.b.x, t.b.y);
+          ctx.lineTo(t.c.x, t.c.y);
+          ctx.closePath();
+
+          // Capa 1: textura fotográfica real (si ya cargó)
+          if (rockPattern) {
+            ctx.fillStyle = rockPattern;
+            ctx.fill();
+          }
+
+          // Capa 2: sombreado low-poly según z para mantener el relieve del MDT
+          const isLight = avgZ >= 0;
+          const alpha = Math.min(0.42, Math.abs(avgZ) * 0.02 + 0.12);
+          ctx.fillStyle = isLight
+            ? `rgba(255, 245, 235, ${alpha})` // cara iluminada
+            : `rgba(10, 14, 22, ${alpha})`; // cara en sombra
+          ctx.fill();
+
+          // Borde sutil de la faceta
+          ctx.strokeStyle = "rgba(0, 0, 0, 0.25)";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+        // 1. Dibujar aristas alcanzables como guía sutil
+        if (player.state === "clinging" && player.currentNode) {
+          ctx.save();
+          ctx.setLineDash([5, 6]);
+          ctx.strokeStyle = "rgba(130, 210, 255, 0.35)";
+          ctx.lineWidth = 2;
+          for (const r of reachable) {
+            ctx.beginPath();
+            ctx.moveTo(player.currentNode.x, player.currentNode.y);
+            ctx.lineTo(r.x, r.y);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // 2. Dibujar nodos (rocas / marcas)
+        for (const n of nodes) {
+          if (n.estado === "caido") continue;
+
+          const isTargetable = reachableIds.has(n.id);
+          let shakeX = 0,
+            shakeY = 0;
+
+          if (
+            n.estado === "sujetado" &&
+            n.tipo === "fragil" &&
+            n.tiempoRestante < 1.2
+          ) {
+            shakeX = (Math.random() - 0.5) * 5;
+            shakeY = (Math.random() - 0.5) * 3;
+          }
+
+          // Anillo exterior si se puede tocar ahora
+          if (isTargetable) {
+            ctx.beginPath();
+            ctx.arc(n.x, n.y, NODE_RADIUS + 8, 0, Math.PI * 2);
+            ctx.strokeStyle = "rgba(100, 220, 255, 0.7)";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+          }
+
+          // Cuerpo de la roca
+          ctx.beginPath();
+          ctx.arc(n.x + shakeX, n.y + shakeY, NODE_RADIUS, 0, Math.PI * 2);
+          if (n.tipo === "seguro") {
+            ctx.fillStyle = "#5c6d7e";
+          } else {
+            const ratio = Math.max(0, n.tiempoRestante / n.duracion);
+            ctx.fillStyle = ratio > 0.45 ? "#c98b4b" : "#e05252";
+          }
+          ctx.fill();
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = "#11161d";
+          ctx.stroke();
+
+          // Arco de tiempo restante en rocas frágiles sujetadas
+          if (n.estado === "sujetado" && n.tipo === "fragil") {
+            const ratio = Math.max(0, n.tiempoRestante / n.duracion);
+            ctx.beginPath();
+            ctx.arc(
+              n.x + shakeX,
+              n.y + shakeY,
+              NODE_RADIUS + 5,
+              -Math.PI / 2,
+              -Math.PI / 2 + Math.PI * 2 * ratio,
+            );
+            ctx.strokeStyle = ratio > 0.4 ? "#ffd166" : "#ff4d4d";
+            ctx.lineWidth = 4;
+            ctx.stroke();
+          }
+        }
+
+        // 2.9 - Ondas / turbulencia de viento
+        const gustBoost = Math.abs(gustStrength) > 0 ? 1.5 : 1.0;
+
+        for (const p of windParticles) {
+          ctx.strokeStyle = `rgba(180, 225, 255, ${Math.min(0.65, p.alpha * gustBoost)})`;
+          ctx.lineWidth = Math.abs(wind) > 140 ? 2.2 : 1.4;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+
+          const segments = 6;
+          for (let i = 0; i <= segments; i++) {
+            const t = i / segments;
+            const px = p.x + p.len * t;
+            const wave =
+              Math.sin(p.phase + t * p.len * p.freq) * p.amp * gustBoost;
+            // Pequeño fade geométrico en los extremos (opcional, suaviza el inicio/fin)
+            const py = p.y + wave;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+
+          // Cintas largas de aire cuando entra una ráfaga
+          if (Math.abs(wind) > 65) {
+            const dir = wind > 0 ? 1 : -1;
+            const strength = Math.min(1, (Math.abs(wind) - 65) / 180);
+
+            ctx.save();
+            ctx.strokeStyle = `rgba(210, 240, 255, ${0.12 * strength})`;
+            ctx.lineWidth = 2 + strength * 2;
+            ctx.lineCap = "round";
+
+            for (let r = 0; r < 3; r++) {
+              const baseY = cameraY + H * (0.2 + r * 0.28);
+              ctx.beginPath();
+              for (let x = 0; x <= W; x += 24) {
+                const y =
+                  baseY +
+                  Math.sin(x * 0.02 - windTime * 9 * dir + r * 2.1) *
+                    (10 + strength * 14) +
+                  Math.cos(x * 0.05 + windTime * 4 + r) * 4;
+                if (x === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+              }
+              ctx.stroke();
+            }
+            ctx.restore();
+          }
+        }
+
+        // 3. Dibujar muñeco sobre la coordenada física (x, y)
+        drawCharacter(player.x, player.y, player.state, player.angle);
+
+        // 4. Dibujar cuervos
+        for (const c of crows) {
+          ctx.save();
+          ctx.translate(c.x, c.y);
+
+          // Rotar el cuerpo en la dirección real del vuelo en picada
+          if (c.mode === "dive") {
+            ctx.rotate(Math.atan2(c.vy, c.vx));
+          } else if (c.vx < 0) {
+            ctx.scale(-1, 1);
+          }
+
+          // Pequeño signo/destello rojo arriba cuando te fijó en modo "alert"
+          if (c.mode === "alert") {
+            ctx.fillStyle = "#ff4d4d";
+            ctx.beginPath();
+            ctx.arc(0, -18, 4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          const wingY = Math.sin(c.wingPhase) * 9;
+          ctx.fillStyle = "#0e1116";
+          ctx.strokeStyle = "#0e1116";
+          ctx.lineWidth = 3;
+          ctx.lineCap = "round";
+
+          // Cuerpo
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 12, 6, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Alas batiendo
+          ctx.beginPath();
+          ctx.moveTo(-4, -2);
+          ctx.lineTo(-10, -10 + wingY);
+          ctx.moveTo(2, -2);
+          ctx.lineTo(-2, -12 - wingY * 0.6);
+          ctx.stroke();
+
+          // Pico amarillo
+          ctx.fillStyle = "#f1c40f";
+          ctx.beginPath();
+          ctx.moveTo(10, -2);
+          ctx.lineTo(18, 0);
+          ctx.lineTo(10, 3);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+
+        // HUD
+        ctx.fillStyle = "#eef2f5";
+        ctx.font = "bold 20px system-ui, sans-serif";
+        ctx.fillText(`Altura: ${score} m`, 18, 34);
+        ctx.shadowColor = "rgba(0, 0, 0, 0.7)";
+        ctx.shadowBlur = 4;
+        // Indicador de viento en HUD
+        if (Math.abs(wind) > 15) {
+          const dir = wind > 0 ? "→" : "←";
+          const intensity = Math.round(Math.abs(wind));
+          ctx.fillStyle = "#9ad1ff";
+          ctx.font = "bold 15px system-ui, sans-serif";
+          ctx.fillText(`Viento ${dir} ${intensity}`, 18, 58);
+        }
+
+        if (gameOver) {
+          ctx.fillStyle = "rgba(15, 19, 26, 0.78)";
+          ctx.fillRect(0, 0, W, H);
+          ctx.fillStyle = "#ffffff";
+          ctx.textAlign = "center";
+          ctx.font = "bold 34px system-ui, sans-serif";
+          ctx.fillText("¡Caíste!", W / 2, H / 2 - 20);
+          ctx.font = "18px system-ui, sans-serif";
+          ctx.fillStyle = "#a8b6c8";
+          ctx.fillText(`Altura alcanzada: ${score} m`, W / 2, H / 2 + 18);
+          ctx.fillStyle = "#64dcff";
+          ctx.fillText("Tocá la pantalla para reintentar", W / 2, H / 2 + 56);
+          ctx.textAlign = "left";
+        }
+      }
+
+      function drawCharacter(x, y, state, angle) {
+        ctx.save();
+        ctx.translate(x, y);
+
+        if (state === "jumping") {
+          ctx.rotate(angle + Math.PI / 2);
+        }
+        if (player.facing === "left") {
+          ctx.scale(-1, 1);
+        }
+
+        // Mapeo de los estados del grafo a los de drawSDClimber
+        const pose =
+          state === "jumping"
+            ? "jumping"
+            : state === "clinging"
+              ? "climbing"
+              : "idle";
+
+        drawSDClimber(ctx, player.race, pose);
+        ctx.restore();
+      }
+
+      function drawSDClimber(ctx, race = "hombre", state = "idle") {
+        ctx.save();
+
+        // 1. Configuración de escala y rasgos por raza
+        const configs = {
+          hombre: {
+            scale: 1.0,
+            skin: "#f5cba7",
+            hair: "#5c3a21",
+            jacket: "#e67e22", // Naranja montaña
+            pants: "#3d3126",
+            headRx: 8.5,
+            headRy: 8.0,
+          },
+          mujer: {
+            scale: 0.92,
+            skin: "#fad7b8",
+            hair: "#8c5230",
+            jacket: "#16a085", // Verde azulado
+            pants: "#2c3e50",
+            headRx: 8.3,
+            headRy: 8.0,
+          },
+          elfo: {
+            scale: 1.12,
+            skin: "#fdebd0",
+            hair: "#ecf0f1", // Plateado
+            jacket: "#27ae60", // Verde bosque
+            pants: "#1e4d2b",
+            headRx: 8.2,
+            headRy: 8.2,
+          },
+          alien: {
+            scale: 0.88,
+            skin: "#85c1e9", // Celeste
+            hair: null,
+            jacket: "#f4f7fa", // Traje técnico blanco/azul
+            pants: "#2980b9",
+            headRx: 9.5, // Cabeza más ancha tipo SD alien
+            headRy: 8.2,
+          },
+        };
+
+        const config = configs[race] || configs.hombre;
+
+        // 2. Anclaje al piso en y = 18:
+        // Escalado desde la suela para que los más altos crezcan hacia arriba
+        const groundY = 18;
+        ctx.translate(0, groundY);
+        ctx.scale(config.scale, config.scale);
+        ctx.translate(0, -groundY);
+
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        // --- PIERNAS Y BOTAS (base en y = 18) ---
+        ctx.strokeStyle = config.pants;
+        ctx.lineWidth = 4.2;
+        ctx.beginPath();
+        if (state === "climbing") {
+          // Una pierna flexionada subiendo y otra apoyada
+          ctx.moveTo(-2.5, 7);
+          ctx.lineTo(-6.5, 12);
+          ctx.lineTo(-4.5, 16);
+
+          ctx.moveTo(2.5, 7);
+          ctx.lineTo(5.5, 18);
+        } else {
+          ctx.moveTo(-2.5, 7);
+          ctx.lineTo(-5.5, 18);
+          ctx.moveTo(2.5, 7);
+          ctx.lineTo(5.5, 18);
+        }
+        ctx.stroke();
+
+        // Botas de montaña
+        ctx.fillStyle = "#2c221e";
+        if (state === "climbing") {
+          ctx.fillRect(-7.5, 14, 5, 3);
+          ctx.fillRect(3, 15.5, 5, 3);
+        } else {
+          ctx.fillRect(-8, 15.5, 5, 3);
+          ctx.fillRect(3, 15.5, 5, 3);
+        }
+
+        // --- TORSO (Chaqueta de escalada) ---
+        ctx.fillStyle = config.jacket;
+        ctx.beginPath();
+        ctx.roundRect(-6.5, -7, 13, 15, 4);
+        ctx.fill();
+
+        // Arnés de escalada (cinturón y tirantes)
+        ctx.strokeStyle = "#34495e";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-6.5, 5);
+        ctx.lineTo(6.5, 5);
+        ctx.moveTo(-3.5, -6);
+        ctx.lineTo(-3.5, 5);
+        ctx.moveTo(3.5, -6);
+        ctx.lineTo(3.5, 5);
+        ctx.stroke();
+
+        // Mosquetón metálico central
+        ctx.fillStyle = "#bdc3c7";
+        ctx.fillRect(-1.5, 3.8, 3, 2.5);
+
+        // --- BRAZOS ---
+        ctx.strokeStyle = config.jacket;
+        ctx.lineWidth = 3.8;
+        ctx.beginPath();
+        if (state === "jumping") {
+          // Brazos arriba
+          ctx.moveTo(-6, -4);
+          ctx.lineTo(-11, -13);
+          ctx.moveTo(6, -4);
+          ctx.lineTo(11, -13);
+        } else if (state === "climbing") {
+          // Un brazo estirado agarrando roca y otro flexionado
+          ctx.moveTo(-6, -4);
+          ctx.lineTo(-10, -14);
+          ctx.moveTo(6, -4);
+          ctx.lineTo(10, -6);
+        } else {
+          // Reposo (idle)
+          ctx.moveTo(-6, -4);
+          ctx.lineTo(-10, 2);
+          ctx.moveTo(6, -4);
+          ctx.lineTo(10, 2);
+        }
+        ctx.stroke();
+
+        // Guantes
+        ctx.fillStyle = "#2c3e50";
+        const hands =
+          state === "jumping"
+            ? [
+                [-11, -13],
+                [11, -13],
+              ]
+            : state === "climbing"
+              ? [
+                  [-10, -14],
+                  [10, -6],
+                ]
+              : [
+                  [-10, 2],
+                  [10, 2],
+                ];
+        hands.forEach(([hx, hy]) => {
+          ctx.beginPath();
+          ctx.arc(hx, hy, 2.1, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        // --- CABEZA (Proporción SD grande en y = -15) ---
+        const headY = -15;
+
+        // Cabello trasero (solo mujer y elfo)
+        if (race === "mujer" || race === "elfo") {
+          ctx.fillStyle = config.hair;
+          ctx.beginPath();
+          ctx.roundRect(-8.5, headY - 3, 17, 15, 5);
+          ctx.fill();
+        }
+
+        // Rasgos laterales según raza (Orejas de elfo)
+        if (race === "elfo") {
+          ctx.fillStyle = config.skin;
+          ctx.beginPath();
+          // Oreja izquierda
+          ctx.moveTo(-7.5, headY - 1);
+          ctx.lineTo(-13.5, headY - 3);
+          ctx.lineTo(-7.5, headY + 2.5);
+          // Oreja derecha
+          ctx.moveTo(7.5, headY - 1);
+          ctx.lineTo(13.5, headY - 3);
+          ctx.lineTo(7.5, headY + 2.5);
+          ctx.fill();
+        }
+
+        // Rostro base
+        ctx.fillStyle = config.skin;
+        ctx.beginPath();
+        ctx.ellipse(0, headY, config.headRx, config.headRy, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Antenas (solo alien)
+        if (race === "alien") {
+          ctx.strokeStyle = config.skin;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(-4, headY - 7);
+          ctx.lineTo(-6.5, headY - 12.5);
+          ctx.moveTo(4, headY - 7);
+          ctx.lineTo(6.5, headY - 12.5);
+          ctx.stroke();
+
+          ctx.fillStyle = config.skin;
+          ctx.beginPath();
+          ctx.arc(-6.5, headY - 12.5, 1.8, 0, Math.PI * 2);
+          ctx.arc(6.5, headY - 12.5, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Flequillo frontal (humanos y elfo)
+        if (config.hair) {
+          ctx.fillStyle = config.hair;
+          ctx.beginPath();
+          ctx.arc(0, headY - 1, config.headRx + 0.4, Math.PI, 0);
+          ctx.fill();
+        }
+
+        // --- OJOS ESTILO SD ---
+        if (race === "alien") {
+          // Ojos grandes ovalados violetas
+          ctx.fillStyle = "#6c3483";
+          ctx.beginPath();
+          ctx.ellipse(-3.6, headY + 1, 2.3, 3.0, -0.2, 0, Math.PI * 2);
+          ctx.ellipse(3.6, headY + 1, 2.3, 3.0, 0.2, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          // Ojos anime/chibi expresivos
+          ctx.fillStyle = "#2c3e50";
+          ctx.beginPath();
+          ctx.arc(-3.2, headY + 1.2, 1.7, 0, Math.PI * 2);
+          ctx.arc(3.2, headY + 1.2, 1.7, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Brillo blanco en los ojos
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(-3.7, headY + 0.6, 0.65, 0, Math.PI * 2);
+        ctx.arc(2.7, headY + 0.6, 0.65, 0, Math.PI * 2);
+        ctx.fill();
+
+        // --- GAFAS DE ALPINISMO EN LA FRENTE ---
+        const goggleY = headY - 5.2;
+        // Correa
+        ctx.strokeStyle = "#2c3e50";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-config.headRx, goggleY);
+        ctx.lineTo(config.headRx, goggleY);
+        ctx.stroke();
+
+        // Marco y visor
+        ctx.fillStyle = "#ecf0f1";
+        ctx.beginPath();
+        ctx.roundRect(-6.5, goggleY - 2.3, 13, 4.6, 2);
+        ctx.fill();
+
+        ctx.fillStyle = race === "alien" ? "#8e44ad" : "#3498db";
+        ctx.beginPath();
+        ctx.roundRect(-5.3, goggleY - 1.5, 10.6, 3, 1.2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // --- BUCLE PRINCIPAL ---
+      function loop(timestamp) {
+        const dt = Math.min(0.05, (timestamp - lastTime) / 1000 || 0);
+        lastTime = timestamp;
+
+        update(dt);
+        draw();
+        requestAnimationFrame(loop);
+      }
+
+      initGame();
+      requestAnimationFrame(loop);
+    </script>
+  </body>
+</html>
