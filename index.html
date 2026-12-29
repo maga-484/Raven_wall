@@ -3,9 +3,10 @@
   <head>
     <link rel="icon" href="data:," />
     <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+      name="description"
+      content="Raven Wall: juego arcade de escalada vertical en grafo MDT con 4 personajes, viento dinámico y cuervos."
     />
     <title>Escalada en Grafo - Prototipo</title>
     <style>
@@ -37,17 +38,344 @@
         max-height: 100dvh;
         display: block;
       }
+      main {
+        position: relative;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        width: 100vw;
+        height: 100dvh;
+      }
+
+      .overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 20;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        padding: 20px;
+        background: rgba(12, 16, 24, 0.86);
+        backdrop-filter: blur(4px);
+        color: #eef2f5;
+      }
+
+      .overlay.hidden {
+        display: none;
+      }
+
+      .panel {
+        width: min(360px, 92vw);
+        background: #1b2330;
+        border: 1px solid rgba(130, 210, 255, 0.25);
+        border-radius: 16px;
+        padding: 22px 18px;
+        text-align: center;
+        box-shadow: 0 18px 45px rgba(0, 0, 0, 0.55);
+      }
+
+      .panel h1 {
+        font-size: 1.9rem;
+        margin-bottom: 6px;
+        letter-spacing: 0.5px;
+      }
+
+      .panel h2 {
+        font-size: 1.35rem;
+        margin-bottom: 14px;
+      }
+
+      .subtitle {
+        color: #9fb0c4;
+        font-size: 0.92rem;
+        margin-bottom: 18px;
+      }
+
+      .btn {
+        width: 100%;
+        min-height: 46px;
+        padding: 10px 14px;
+        margin-top: 10px;
+        border: none;
+        border-radius: 10px;
+        font-size: 1rem;
+        font-weight: 700;
+        cursor: pointer;
+        background: #2c384b;
+        color: #eef2f5;
+      }
+
+      .btn-primary {
+        background: #2980b9;
+        color: #ffffff;
+      }
+
+      .btn-ghost {
+        background: transparent;
+        border: 1px solid rgba(255, 255, 255, 0.2);
+      }
+
+      .race-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+        margin-bottom: 12px;
+      }
+
+      .race-card {
+        min-height: 76px;
+        padding: 10px 8px;
+        border-radius: 10px;
+        border: 2px solid transparent;
+        background: #243042;
+        color: #eef2f5;
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 4px;
+        font-size: 0.95rem;
+      }
+
+      .race-card small {
+        color: #9fb0c4;
+        font-size: 0.72rem;
+      }
+
+      .race-card.active {
+        border-color: #64dcff;
+        background: #274059;
+      }
+
+      .lab-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 10px 0;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        font-size: 0.92rem;
+      }
+
+      .lab-row input[type="checkbox"] {
+        width: 22px;
+        height: 22px;
+        cursor: pointer;
+      }
+
+      .field-label {
+        display: block;
+        text-align: left;
+        font-size: 0.78rem;
+        color: #9fb0c4;
+        margin: 10px 0 4px;
+      }
+
+      .select-input {
+        width: 100%;
+        min-height: 44px;
+        padding: 8px 10px;
+        border-radius: 10px;
+        border: 1px solid rgba(130, 210, 255, 0.25);
+        background: #243042;
+        color: #eef2f5;
+        font-size: 0.92rem;
+      }
+
+      .diff-row {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+
+      .diff-btn {
+        min-height: 42px;
+        border-radius: 8px;
+        border: 2px solid transparent;
+        background: #243042;
+        color: #eef2f5;
+        font-size: 0.84rem;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      .diff-btn.active {
+        border-color: #ffd166;
+        background: #3a3420;
+      }
+
+      #action-bar {
+        position: fixed;
+        bottom: 18px;
+        left: 0;
+        right: 0;
+        z-index: 15;
+        display: flex;
+        justify-content: space-between;
+        padding: 0 18px;
+        pointer-events: none; /* deja tocar las rocas del centro */
+      }
+
+      #action-bar.hidden {
+        display: none;
+      }
+
+      .act-btn {
+        pointer-events: auto;
+        min-width: 68px;
+        height: 62px;
+        padding: 6px 10px;
+        border-radius: 14px;
+        border: 2px solid rgba(255, 255, 255, 0.25);
+        background: rgba(20, 28, 40, 0.88);
+        color: #eef2f5;
+        font-size: 0.78rem;
+        font-weight: 700;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        cursor: pointer;
+      }
+
+      /* Que el botón deshabilitado por energía llena no parezca "vacío" */
+      .act-btn:disabled {
+        opacity: 0.6;
+        filter: grayscale(0.4);
+      }
+
+      .act-btn span.icon {
+        font-size: 1.25rem;
+        line-height: 1;
+      }
+
+      .act-btn.warn {
+        border-color: #ff6b6b;
+        background: rgba(120, 28, 28, 0.9);
+      }
+
+      .act-btn:disabled {
+        opacity: 0.35;
+        cursor: not-allowed;
+      }
     </style>
   </head>
   <body>
-    <div class="race-selector">
-      <button class="race-btn active" data-race="hombre">Hombre</button>
-      <button class="race-btn" data-race="mujer">Mujer</button>
-      <button class="race-btn" data-race="elfo">Elfo</button>
-      <button class="race-btn" data-race="alien">Alien</button>
-    </div>
+    <main>
+      <canvas id="game" width="420" height="720"></canvas>
 
-    <canvas id="game" width="420" height="720"></canvas>
+      <!-- Botones táctiles durante la escalada -->
+      <div id="action-bar" class="hidden">
+        <button id="btn-eat" class="act-btn" aria-label="Comer ración">
+          <span class="icon">🍎</span>
+          <span id="eat-count">Comer (4)</span>
+        </button>
+        <button id="btn-piton" class="act-btn" aria-label="Clavar grapa">
+          <span class="icon">⚓</span>
+          <span id="piton-count">Grapa (3)</span>
+        </button>
+      </div>
+
+      <!-- 1. PANTALLA DE BIENVENIDA -->
+      <section id="screen-menu" class="overlay">
+        <div class="panel">
+          <h1>Raven Wall</h1>
+          <p class="subtitle">Escalada vertical en grafo MDT</p>
+          <p id="best-score-label" class="subtitle" style="margin-bottom: 12px">
+            Récord: 0 m
+          </p>
+          <button id="btn-to-select" class="btn btn-primary">Jugar</button>
+          <button id="btn-to-lab" class="btn btn-ghost">Extras / Lab</button>
+        </div>
+      </section>
+
+      <!-- 2. SELECTOR DE PERSONAJES -->
+      <section id="screen-select" class="overlay hidden">
+        <div class="panel">
+          <h2>Elegí tu escalador</h2>
+          <div class="race-grid">
+            <button class="race-card active" data-race="hombre">
+              <strong>Hombre</strong>
+              <small>Equilibrado · 215px</small>
+            </button>
+            <button class="race-card" data-race="mujer">
+              <strong>Mujer</strong>
+              <small>+Tiempo roca · 205px</small>
+            </button>
+            <button class="race-card" data-race="elfo">
+              <strong>Elfo</strong>
+              <small>Más alcance · 245px</small>
+            </button>
+            <button class="race-card" data-race="alien">
+              <strong>Alien</strong>
+              <small>Antiviento · 225px</small>
+            </button>
+          </div>
+          <label class="field-label" for="map-select">Pico / Mapa</label>
+          <select id="map-select" class="select-input"></select>
+
+          <span class="field-label">Dificultad</span>
+          <div class="diff-row">
+            <button class="diff-btn" data-diff="novato">Novato</button>
+            <button class="diff-btn active" data-diff="andinista">
+              Andinista
+            </button>
+            <button class="diff-btn" data-diff="extremo">Extremo</button>
+          </div>
+          <button id="btn-start-game" class="btn btn-primary">Escalar</button>
+          <button id="btn-back-from-select" class="btn btn-ghost">
+            Volver
+          </button>
+        </div>
+      </section>
+
+      <!-- 3. EXTRAS / LAB -->
+      <section id="screen-lab" class="overlay hidden">
+        <div class="panel">
+          <h2>Extras / Lab</h2>
+          <label class="lab-row">
+            <span>Modo liviano (móvil)</span>
+            <input type="checkbox" id="opt-lite-mode" />
+          </label>
+          <label class="lab-row">
+            <span>Raciones de comida</span>
+            <select
+              id="opt-food"
+              class="select-input"
+              style="width: 90px; min-height: 36px"
+            >
+              <option value="2">2</option>
+              <option value="4" selected>4</option>
+              <option value="6">6</option>
+              <option value="8">8</option>
+            </select>
+          </label>
+          <label class="lab-row">
+            <span>Grapas de seguridad</span>
+            <select
+              id="opt-pitons"
+              class="select-input"
+              style="width: 90px; min-height: 36px"
+            >
+              <option value="2">2</option>
+              <option value="3" selected>3</option>
+              <option value="5">5</option>
+              <option value="7">7</option>
+            </select>
+          </label>
+          <label class="lab-row">
+            <span>Desactivar cuervos</span>
+            <input type="checkbox" id="opt-no-crows" />
+          </label>
+          <button id="btn-reset-record" class="btn btn-ghost">
+            Borrar récord
+          </button>
+          <button id="btn-back-from-lab" class="btn btn-primary">Volver</button>
+        </div>
+      </section>
+    </main>
 
     <script>
       const canvas = document.getElementById("game");
@@ -80,6 +408,90 @@
         elfo: { maxReach: 245, durBonus: -0.15, windResist: 0.85 },
         alien: { maxReach: 225, durBonus: 0.2, windResist: 0.75 },
       };
+      // --- LOS 7 PICOS (ordenados de más accesible a más extremo) ---
+      const MAPS = [
+        {
+          id: "llullaillaco",
+          name: "Llullaillaco (Salta)",
+          goalM: 6739,
+          baseWind: 0.85,
+          climate: "rain",
+          ground: "#5c4a3a",
+        },
+        {
+          id: "mercedario",
+          name: "Cerro Mercedario (San Juan)",
+          goalM: 6715,
+          baseWind: 0.9,
+          climate: "rain",
+          ground: "#59483b",
+        },
+        {
+          id: "bonete",
+          name: "Cerro Bonete Chico (La Rioja)",
+          goalM: 6759,
+          baseWind: 1.0,
+          climate: "wind",
+          ground: "#634433",
+        },
+        {
+          id: "tres_cruces",
+          name: "Nevado Tres Cruces (Catamarca)",
+          goalM: 6749,
+          baseWind: 1.05,
+          climate: "snow",
+          ground: "#4d4e52",
+        },
+        {
+          id: "pissis",
+          name: "Monte Pissis (La Rioja/Cat.)",
+          goalM: 6882,
+          baseWind: 1.15,
+          climate: "snow",
+          ground: "#46484f",
+        },
+        {
+          id: "ojos",
+          name: "Ojos del Salado (Catamarca)",
+          goalM: 6879,
+          baseWind: 1.25,
+          climate: "storm",
+          ground: "#3f3835",
+        },
+        {
+          id: "aconcagua",
+          name: "Cerro Aconcagua (Mendoza)",
+          goalM: 6961,
+          baseWind: 1.35,
+          climate: "storm",
+          ground: "#3a3532",
+        },
+      ];
+
+      const DIFFICULTIES = {
+        novato: {
+          label: "Novato",
+          windMult: 0.75,
+          rockBonus: 0.3,
+          energyMult: 0.8,
+        },
+        andinista: {
+          label: "Andinista",
+          windMult: 1.0,
+          rockBonus: 0.0,
+          energyMult: 1.0,
+        },
+        extremo: {
+          label: "Extremo",
+          windMult: 1.3,
+          rockBonus: -0.2,
+          energyMult: 1.3,
+        },
+      };
+
+      let currentMap = MAPS[0];
+      let currentDiffKey = "andinista";
+      let summitReached = false;
 
       // --- ESTADO GLOBAL ---
       let nodes = [];
@@ -98,6 +510,22 @@
       let score = 0;
       let gameOver = false;
       let lastTime = 0;
+      let screen = "menu"; // "menu" | "select" | "lab" | "playing"
+      let rafId = null;
+      let bestScore = Number(localStorage.getItem("raven_wall_best") || 0);
+
+      const labConfig = {
+        liteMode: localStorage.getItem("rw_lite") === "1",
+        debug: false,
+        noCrows: false,
+      };
+      const MAX_ROPE_DIST = 260; // Distancia máx. de seguridad (px) desde la última grapa
+
+      let energy = 100;
+      let foodLeft = 4;
+      let pitonsLeft = 3;
+      let lastAnchor = null; // { x, y, node } última grapa clavada
+      let failReason = ""; // Diagnóstico para el resumen final
 
       // Entidad jugador (punto físico + referencia al nodo actual)
       const player = {
@@ -140,6 +568,7 @@
         crowSpawnTimer = 1.8;
         nextNodeId = 1;
         score = 0;
+        summitReached = false;
         gameOver = false;
 
         // Nodo raíz seguro en la base
@@ -162,6 +591,12 @@
         player.targetNode = null;
         player.angle = 0;
         cameraY = startNode.y - H * 0.72;
+        energy = 100;
+        foodLeft = Number(document.getElementById("opt-food").value || 4);
+        pitonsLeft = Number(document.getElementById("opt-pitons").value || 3);
+        lastAnchor = { x: startNode.x, y: startNode.y, node: startNode };
+        failReason = "";
+        updateActionUI();
       }
 
       function createNode(x, y, tipo = "fragil") {
@@ -170,10 +605,13 @@
         const z = (Math.random() - 0.5) * rugosidad; // - = hundido, + = saliente
 
         const stats = RACE_STATS[player.race] || RACE_STATS.hombre;
+        const diff = DIFFICULTIES[currentDiffKey] || DIFFICULTIES.andinista;
         const duracion =
           tipo === "seguro"
             ? Infinity
-            : Math.max(ROCK_FLOOR, 2.8 - score * 0.03) + stats.durBonus;
+            : Math.max(ROCK_FLOOR, 2.8 - score * 0.03) +
+              stats.durBonus +
+              diff.rockBonus;
         const node = {
           id: nextNodeId++,
           x,
@@ -290,6 +728,56 @@
         player.currentNode = null;
       }
 
+      function useFood() {
+        if (screen !== "playing" || gameOver) return;
+        if (foodLeft <= 0 || energy >= 98) return;
+        foodLeft--;
+        energy = Math.min(100, energy + 45);
+        updateActionUI();
+      }
+
+      function placePiton() {
+        if (screen !== "playing" || gameOver) return;
+        if (pitonsLeft <= 0) return;
+        if (
+          player.state !== "clinging" ||
+          !player.currentNode ||
+          player.currentNode.tipo !== "seguro"
+        )
+          return;
+
+        pitonsLeft--;
+        lastAnchor = {
+          x: player.currentNode.x,
+          y: player.currentNode.y,
+          node: player.currentNode,
+        };
+        updateActionUI();
+      }
+
+      function updateActionUI() {
+        const eatBtn = document.getElementById("btn-eat");
+        const pitonBtn = document.getElementById("btn-piton");
+        document.getElementById("eat-count").textContent =
+          `Comer (${foodLeft})`;
+        document.getElementById("piton-count").textContent =
+          `Grapa (${pitonsLeft})`;
+
+        eatBtn.disabled = foodLeft <= 0 || energy >= 98;
+        eatBtn.classList.toggle("warn", energy < 40 && foodLeft > 0);
+
+        eatBtn.disabled = foodLeft <= 0 || energy >= 98;
+        eatBtn.style.borderColor =
+          foodLeft === 0 ? "#e74c3c" : "rgba(255, 255, 255, 0.25)";
+        pitonBtn.style.borderColor =
+          pitonsLeft === 0 ? "#e74c3c" : "rgba(255, 255, 255, 0.25)";
+
+        const canAnchor =
+          player.state === "clinging" &&
+          player.currentNode &&
+          player.currentNode.tipo === "seguro";
+        pitonBtn.disabled = pitonsLeft <= 0 || !canAnchor;
+      }
       // --- ENTRADA (CLIC / TOQUE) ---
       function handlePointer(clientX, clientY) {
         if (gameOver) {
@@ -472,7 +960,9 @@
         // Estado: salto parabólico hacia un nodo
         if (player.state === "jumping") {
           const stats = RACE_STATS[player.race] || RACE_STATS.hombre;
-          const effectiveWind = wind * stats.windResist;
+          const diff = DIFFICULTIES[currentDiffKey] || DIFFICULTIES.andinista;
+          const effectiveWind =
+            wind * stats.windResist * currentMap.baseWind * diff.windMult;
 
           player.vy += GRAVITY * dt;
           player.x += (player.vx + effectiveWind) * dt;
@@ -497,6 +987,11 @@
 
               const hScore = Math.max(0, Math.round((H - 110 - t.y) / 10));
               if (hScore > score) score = hScore;
+              const displayAlt = score * 25;
+              if (displayAlt >= currentMap.goalM && !summitReached) {
+                summitReached = true;
+                gameOver = true;
+              }
             } else {
               player.targetNode = null;
               player.state = "falling";
@@ -507,9 +1002,53 @@
         // Estado: caída libre
         if (player.state === "falling") {
           player.vy += GRAVITY * dt;
+          player.x += player.vx * dt;
           player.y += player.vy * dt;
-          if (player.y > cameraY + H + 80) {
-            gameOver = true;
+
+          // ¿Te frena la soga de la última grapa clavada?
+          if (
+            lastAnchor &&
+            lastAnchor.node &&
+            lastAnchor.node.estado !== "caido"
+          ) {
+            const ropeDist = Math.hypot(
+              player.x - lastAnchor.x,
+              player.y - lastAnchor.y,
+            );
+            if (player.y > lastAnchor.y + 90 && ropeDist <= MAX_ROPE_DIST) {
+              player.x = lastAnchor.x;
+              player.y = lastAnchor.y;
+              player.vx = 0;
+              player.vy = 0;
+              player.currentNode = lastAnchor.node;
+              player.targetNode = null;
+              player.state = "clinging";
+              player.angle = 0;
+              energy = Math.max(10, energy - 12); // el tirón de la soga te agota un poco
+              updateActionUI();
+              return;
+            }
+          }
+        }
+
+        if (player.y > cameraY + H + 80) {
+          if (!failReason) {
+            if (foodLeft === 0 && energy < 25)
+              failReason = "Sin comida en la parte alta";
+            else if (
+              lastAnchor &&
+              Math.hypot(player.x - lastAnchor.x, player.y - lastAnchor.y) >
+                MAX_ROPE_DIST
+            ) {
+              failReason = `Soga insuficiente (> ${MAX_ROPE_DIST} px sin clavar grapa)`;
+            } else {
+              failReason = "Caída fuera de la pared";
+            }
+          }
+          gameOver = true;
+          if (score > bestScore) {
+            bestScore = score;
+            localStorage.setItem("raven_wall_best", String(bestScore));
           }
         }
 
@@ -561,6 +1100,24 @@
             : [];
         const reachableIds = new Set(reachable.map((n) => n.id));
 
+        // Suelo de tierra / base del cerro (visible al inicio)
+        const groundTopY = H - 92;
+        if (groundTopY < cameraY + H + 40) {
+          ctx.fillStyle = currentMap.ground || "#5c4a3a";
+          ctx.fillRect(0, groundTopY, W, 220);
+
+          // Franja superior de borde (pasto seco / pedregal)
+          ctx.fillStyle = "#3c3226";
+          ctx.fillRect(0, groundTopY, W, 10);
+
+          // Piedras simples en la base para dar profundidad
+          ctx.fillStyle = "rgba(0, 0, 0, 0.22)";
+          for (let gx = 20; gx < W; gx += 64) {
+            ctx.beginPath();
+            ctx.ellipse(gx, groundTopY + 18, 16, 6, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
         //-antes de dibujar las aristas y los nodos, se pinta cada triángulo
         //  calculando una sombra simple según su z promedio
 
@@ -686,35 +1243,94 @@
             else ctx.lineTo(px, py);
           }
           ctx.stroke();
-
-          // Cintas largas de aire cuando entra una ráfaga
-          if (Math.abs(wind) > 65) {
-            const dir = wind > 0 ? 1 : -1;
-            const strength = Math.min(1, (Math.abs(wind) - 65) / 180);
-
-            ctx.save();
-            ctx.strokeStyle = `rgba(210, 240, 255, ${0.12 * strength})`;
-            ctx.lineWidth = 2 + strength * 2;
-            ctx.lineCap = "round";
-
-            for (let r = 0; r < 3; r++) {
-              const baseY = cameraY + H * (0.2 + r * 0.28);
-              ctx.beginPath();
-              for (let x = 0; x <= W; x += 24) {
-                const y =
-                  baseY +
-                  Math.sin(x * 0.02 - windTime * 9 * dir + r * 2.1) *
-                    (10 + strength * 14) +
-                  Math.cos(x * 0.05 + windTime * 4 + r) * 4;
-                if (x === 0) ctx.moveTo(x, y);
-                else ctx.lineTo(x, y);
-              }
-              ctx.stroke();
-            }
-            ctx.restore();
-          }
         }
 
+        // Cintas largas de aire cuando entra una ráfaga
+        if (Math.abs(wind) > 65) {
+          const dir = wind > 0 ? 1 : -1;
+          const strength = Math.min(1, (Math.abs(wind) - 65) / 180);
+
+          ctx.save();
+          ctx.strokeStyle = `rgba(210, 240, 255, ${0.12 * strength})`;
+          ctx.lineWidth = 2 + strength * 2;
+          ctx.lineCap = "round";
+
+          for (let r = 0; r < 3; r++) {
+            const baseY = cameraY + H * (0.2 + r * 0.28);
+            ctx.beginPath();
+            for (let x = 0; x <= W; x += 24) {
+              const y =
+                baseY +
+                Math.sin(x * 0.02 - windTime * 9 * dir + r * 2.1) *
+                  (10 + strength * 14) +
+                Math.cos(x * 0.05 + windTime * 4 + r) * 4;
+              if (x === 0) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        if (
+          lastAnchor &&
+          lastAnchor.node &&
+          lastAnchor.node.estado !== "caido"
+        ) {
+          const ropeLen = Math.hypot(
+            player.x - lastAnchor.x,
+            player.y - lastAnchor.y,
+          );
+          const overLimit = ropeLen > MAX_ROPE_DIST;
+
+          ctx.save();
+          ctx.strokeStyle = overLimit
+            ? "rgba(255, 80, 80, 0.7)"
+            : "rgba(255, 220, 120, 0.8)";
+          ctx.lineWidth = 2.5;
+          if (overLimit) ctx.setLineDash([6, 5]);
+          ctx.beginPath();
+          ctx.moveTo(lastAnchor.x, lastAnchor.y);
+          ctx.lineTo(player.x, player.y);
+          ctx.stroke();
+          ctx.restore();
+
+          // Marca metálica de la grapa clavada
+          ctx.fillStyle = "#ffd166";
+          ctx.beginPath();
+          ctx.arc(lastAnchor.x, lastAnchor.y, 6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        //soga de seguridad
+        if (
+          lastAnchor &&
+          lastAnchor.node &&
+          lastAnchor.node.estado !== "caido"
+        ) {
+          const ropeLen = Math.hypot(
+            player.x - lastAnchor.x,
+            player.y - lastAnchor.y,
+          );
+          const overLimit = ropeLen > MAX_ROPE_DIST;
+
+          ctx.save();
+          ctx.strokeStyle = overLimit
+            ? "rgba(255, 80, 80, 0.7)"
+            : "rgba(255, 220, 120, 0.8)";
+          ctx.lineWidth = 2.5;
+          if (overLimit) ctx.setLineDash([6, 5]);
+          ctx.beginPath();
+          ctx.moveTo(lastAnchor.x, lastAnchor.y);
+          ctx.lineTo(player.x, player.y);
+          ctx.stroke();
+          ctx.restore();
+
+          // Marca metálica de la grapa clavada
+          ctx.fillStyle = "#ffd166";
+          ctx.beginPath();
+          ctx.arc(lastAnchor.x, lastAnchor.y, 6, 0, Math.PI * 2);
+          ctx.fill();
+        }
         // 3. Dibujar muñeco sobre la coordenada física (x, y)
         drawCharacter(player.x, player.y, player.state, player.angle);
 
@@ -774,7 +1390,11 @@
         // HUD
         ctx.fillStyle = "#eef2f5";
         ctx.font = "bold 20px system-ui, sans-serif";
-        ctx.fillText(`Altura: ${score} m`, 18, 34);
+        ctx.fillText(
+          `${currentMap.name.split(" (")[0]}: ${Math.min(currentMap.goalM, score * 25)} / ${currentMap.goalM} m`,
+          18,
+          34,
+        );
         ctx.shadowColor = "rgba(0, 0, 0, 0.7)";
         ctx.shadowBlur = 4;
         // Indicador de viento en HUD
@@ -785,6 +1405,14 @@
           ctx.font = "bold 15px system-ui, sans-serif";
           ctx.fillText(`Viento ${dir} ${intensity}`, 18, 58);
         }
+        // Barra de energía compacta
+        ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+        ctx.fillRect(18, 68, 110, 10);
+        ctx.fillStyle =
+          energy > 45 ? "#2ecc71" : energy > 25 ? "#f1c40f" : "#e74c3c";
+        ctx.fillRect(18, 68, Math.round(1.1 * energy), 10);
+        ctx.shadowColor = "transparent";
+        ctx.shadowBlur = 0;
 
         if (gameOver) {
           ctx.fillStyle = "rgba(15, 19, 26, 0.78)";
@@ -799,6 +1427,7 @@
           ctx.fillStyle = "#64dcff";
           ctx.fillText("Tocá la pantalla para reintentar", W / 2, H / 2 + 56);
           ctx.textAlign = "left";
+          ctx.fillText(failReason || "Caída en pared", W / 2, H / 2 + 44);
         }
       }
 
@@ -1086,18 +1715,131 @@
         ctx.restore();
       }
 
-      // --- BUCLE PRINCIPAL ---
+      // --- CONTROLADOR DE PANTALLAS (MENU / SELECT / LAB) ---
+      const elMenu = document.getElementById("screen-menu");
+      const elSelect = document.getElementById("screen-select");
+      const elLab = document.getElementById("screen-lab");
+      const elBest = document.getElementById("best-score-label");
+
+      function updateBestLabel() {
+        elBest.textContent = `Récord: ${bestScore} m`;
+      }
+
+      function showScreen(name) {
+        screen = name;
+        elMenu.classList.toggle("hidden", name !== "menu");
+        elSelect.classList.toggle("hidden", name !== "select");
+        elLab.classList.toggle("hidden", name !== "lab");
+        elActionBar.classList.toggle("hidden", name !== "playing");
+
+        if (name === "playing") {
+          lastTime = performance.now();
+          if (!rafId) rafId = requestAnimationFrame(loop);
+        } else {
+          if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = null;
+          }
+          if (name === "menu") updateBestLabel();
+        }
+      }
+
+      document
+        .getElementById("btn-to-select")
+        .addEventListener("click", () => showScreen("select"));
+      document
+        .getElementById("btn-to-lab")
+        .addEventListener("click", () => showScreen("lab"));
+      document
+        .getElementById("btn-back-from-select")
+        .addEventListener("click", () => showScreen("menu"));
+      document
+        .getElementById("btn-back-from-lab")
+        .addEventListener("click", () => showScreen("menu"));
+
+      document
+        .getElementById("btn-start-game")
+        .addEventListener("click", () => {
+          initGame();
+          showScreen("playing");
+        });
+
+      document.querySelectorAll(".race-card").forEach((card) => {
+        card.addEventListener("click", () => {
+          player.race = card.dataset.race;
+          document
+            .querySelectorAll(".race-card")
+            .forEach((c) => c.classList.remove("active"));
+          card.classList.add("active");
+        });
+      });
+
+      const mapSelect = document.getElementById("map-select");
+      MAPS.forEach((m) => {
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        opt.textContent = `${m.name} — ${m.goalM.toLocaleString("es-AR")} m`;
+        mapSelect.appendChild(opt);
+      });
+      mapSelect.addEventListener("change", () => {
+        currentMap = MAPS.find((m) => m.id === mapSelect.value) || MAPS[0];
+      });
+
+      document.querySelectorAll(".diff-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          currentDiffKey = btn.dataset.diff;
+          document
+            .querySelectorAll(".diff-btn")
+            .forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+        });
+      });
+
+      const chkLite = document.getElementById("opt-lite-mode");
+      const chkNoCrows = document.getElementById("opt-no-crows");
+      chkLite.checked = labConfig.liteMode;
+
+      chkLite.addEventListener("change", () => {
+        labConfig.liteMode = chkLite.checked;
+        localStorage.setItem("rw_lite", labConfig.liteMode ? "1" : "0");
+      });
+      chkNoCrows.addEventListener("change", () => {
+        labConfig.noCrows = chkNoCrows.checked;
+      });
+
+      const elActionBar = document.getElementById("action-bar");
+      document.getElementById("btn-eat").addEventListener("click", (e) => {
+        e.stopPropagation();
+        useFood();
+      });
+      document.getElementById("btn-piton").addEventListener("click", (e) => {
+        e.stopPropagation();
+        placePiton();
+      });
+      document
+        .getElementById("btn-reset-record")
+        .addEventListener("click", () => {
+          bestScore = 0;
+          localStorage.removeItem("raven_wall_best");
+          updateBestLabel();
+        });
+
+      // --- BUCLE PRINCIPAL PAUSABLE ---
       function loop(timestamp) {
+        if (screen !== "playing") {
+          rafId = null;
+          return;
+        }
         const dt = Math.min(0.05, (timestamp - lastTime) / 1000 || 0);
         lastTime = timestamp;
 
         update(dt);
         draw();
-        requestAnimationFrame(loop);
+        rafId = requestAnimationFrame(loop);
       }
 
-      initGame();
-      requestAnimationFrame(loop);
+      updateBestLabel();
+      showScreen("menu");
     </script>
   </body>
 </html>
